@@ -18,13 +18,21 @@ const taskSchema = new mongoose.Schema(
       default: null,
       match: /^\d{4}-\d{2}-\d{2}$/,
     },
+    isFocusTask: { type: Boolean, default: false },
+    recurrence: { type: String, enum: ["none", "daily", "weekdays", "weekly"], default: "none" },
+    recurrenceParentId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Task",
+      select: false,
+    },
     isCompleted: { type: Boolean, default: false },
     deletedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
 
-// History is cleaned automatically 30 days after deletion
+// Clean up soft-deleted task records created by earlier app versions.
 taskSchema.index({ deletedAt: 1 }, { expireAfterSeconds: 60 * 60 * 24 * 30 });
+taskSchema.index({ recurrenceParentId: 1 }, { unique: true, sparse: true });
 
 export default mongoose.model("Task", taskSchema);

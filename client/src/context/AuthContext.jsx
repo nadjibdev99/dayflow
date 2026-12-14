@@ -46,8 +46,14 @@ export function AuthProvider({ children }) {
     setUser(null);
   };
 
+  const updatePreferences = async (updates) => {
+    const { data } = await api.put("/auth/preferences", updates);
+    setUser(data.user);
+    return data.user;
+  };
+
   return (
-    <AuthContext.Provider value={{ user, loading, register, login, logout }}>
+    <AuthContext.Provider value={{ user, loading, register, login, logout, updatePreferences }}>
       {children}
     </AuthContext.Provider>
   );

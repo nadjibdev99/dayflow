@@ -13,6 +13,7 @@ import {
   showNotification,
 } from "../utils/notify";
 import { useAuth } from "./AuthContext";
+import { useToast } from "./ToastContext";
 import { enqueueSession, syncSessions, makeSession } from "../utils/sessionQueue";
 
 const TimerContext = createContext();
@@ -20,9 +21,14 @@ export const useTimer = () => useContext(TimerContext);
 
 const STATE_KEY = "dayflow_timer";
 const SETTINGS_KEY = "dayflow_timer_settings";
+const TASK_PROMPT_KEY = "dayflow_task_completion_prompt";
 const MODES = ["focus", "short", "long"];
 const ROUNDS_BEFORE_LONG = 4;
 const DEFAULT_SETTINGS = { focus: 25, short: 5, long: 15, sound: true };
+
+// Reset (or leaving a paused session) saves the focused time only from this length up
+export const MIN_SAVE_MINUTES = 30;
+const MIN_SAVE_MS = MIN_SAVE_MINUTES * 60 * 1000;
 
 export const MODE_LABELS = {
   focus: "Focus",
@@ -51,7 +57,6 @@ const loadSettings = () => {
   return settings;
 };
 
-// What comes after the current session?
 // focus -> short break (or long break after every 4th focus), break -> focus
 const nextOf = (mode, round) => {
   if (mode === "focus") {
@@ -73,6 +78,10 @@ const finish = (s, settings) => {
     round: next.round,
     status: "idle",
     endTime: null,
+    totalMs: null,
+    taskId: null,
+    taskTitle: "",
+    taskUserId: null,
     remainingMs: durationMs(next.mode, settings),
   };
 };
@@ -82,7 +91,12 @@ const recordFocus = (s, settings) => {
   if (s.mode !== "focus") return;
   const ms = s.totalMs || durationMs("focus", settings);
   enqueueSession(
-    makeSession({ label: s.label, minutes: ms / 60000, endTime: s.endTime })
+    makeSession({
+      label: s.label,
+      minutes: ms / 60000,
+      endTime: s.endTime,
+      taskId: s.taskId,
+    })
   );
 };
 
@@ -91,8 +105,12 @@ const loadTimer = (settings) => {
     mode: "focus",
     status: "idle",
     endTime: null,
+    totalMs: null,
     remainingMs: durationMs("focus", settings),
     label: "",
+    taskId: null,
+    taskTitle: "",
+    taskUserId: null,
     round: 0,
   };
 
@@ -106,6 +124,16 @@ const loadTimer = (settings) => {
     // the session ended while the page was closed: save it and finish silently
     if (s.endTime <= Date.now()) {
       recordFocus(s, settings);
+      if (s.mode === "focus" && s.taskId) {
+        localStorage.setItem(
+          TASK_PROMPT_KEY,
+          JSON.stringify({
+            taskId: s.taskId,
+            title: s.taskTitle || s.label,
+            userId: s.taskUserId,
+          })
+        );
+      }
       return finish(s, settings);
     }
   }
@@ -116,11 +144,17 @@ const loadTimer = (settings) => {
 
 export function TimerProvider({ children }) {
   const { user } = useAuth();
+  const { show } = useToast();
   const [settings, setSettings] = useState(loadSettings);
   const [timer, setTimer] = useState(() => loadTimer(loadSettings()));
+  const [taskPrompt, setTaskPrompt] = useState(() => {
+    const saved = readJSON(TASK_PROMPT_KEY);
+    return saved && typeof saved.taskId === "string" ? saved : null;
+  });
   const [now, setNow] = useState(Date.now());
+  // goes up every time sessions were sent to the server, so pages can refresh their numbers
+  const [syncTick, setSyncTick] = useState(0);
 
-  // refs always hold the latest values, so timers and callbacks never read stale state
   const timerRef = useRef(timer);
   const settingsRef = useRef(settings);
 
@@ -129,17 +163,21 @@ export function TimerProvider({ children }) {
     setTimer(next);
   }, []);
 
+  const syncAndNotify = useCallback(async () => {
+    await syncSessions();
+    setSyncTick((t) => t + 1);
+  }, []);
+
   // send pending sessions when the app loads or the user logs in
   useEffect(() => {
-    if (user) syncSessions();
-  }, [user]);
+    if (user) syncAndNotify();
+  }, [user, syncAndNotify]);
 
   // save the timer on every change, so a refresh restores it
   useEffect(() => {
     localStorage.setItem(STATE_KEY, JSON.stringify(timer));
   }, [timer]);
 
-  // after a refresh the browser blocks audio until the first click or key press
   useEffect(() => {
     window.addEventListener("pointerdown", prepareAudio, { once: true });
     window.addEventListener("keydown", prepareAudio, { once: true });
@@ -149,9 +187,79 @@ export function TimerProvider({ children }) {
     };
   }, []);
 
+  // A focus session that was started but not finished (reset or abandoned):
+  // it counts only if you focused at least MIN_SAVE_MINUTES.
+  const saveIfLongEnough = useCallback(
+    (s) => {
+      if (s.mode !== "focus" || s.status === "idle" || !s.totalMs) return;
+
+      const remaining =
+        s.status === "running" ? Math.max(0, s.endTime - Date.now()) : s.remainingMs;
+      const elapsed = s.totalMs - remaining;
+      if (elapsed < MIN_SAVE_MS) return;
+
+      enqueueSession(
+        makeSession({
+          label: s.label,
+          minutes: elapsed / 60000,
+          endTime: Date.now(),
+          taskId: s.taskId,
+        })
+      );
+      syncAndNotify();
+      show(`Session saved: ${Math.round(elapsed / 60000)} min of focus`);
+    },
+    [syncAndNotify, show]
+  );
+
+  const dismissTaskPrompt = useCallback(() => {
+    localStorage.removeItem(TASK_PROMPT_KEY);
+    setTaskPrompt(null);
+  }, []);
+
+  const startTaskFocus = useCallback(
+    (task) => {
+      const s = timerRef.current;
+      if (!task?.isFocusTask) {
+        show("Enable the focus timer for this task first.");
+        return false;
+      }
+      if (s.status === "running") {
+        show("Pause or finish the current timer before starting a task.");
+        return false;
+      }
+
+      saveIfLongEnough(s);
+      update({
+        ...s,
+        mode: "focus",
+        status: "idle",
+        endTime: null,
+        totalMs: null,
+        remainingMs: durationMs("focus", settingsRef.current),
+        label: task.title,
+        taskId: task._id,
+        taskTitle: task.title,
+        taskUserId: String(task.user),
+      });
+      return true;
+    },
+    [saveIfLongEnough, show, update]
+  );
+
   const complete = useCallback(() => {
     const s = timerRef.current;
     if (s.status !== "running") return; // guard against firing twice
+
+    if (s.mode === "focus" && s.taskId) {
+      const prompt = {
+        taskId: s.taskId,
+        title: s.taskTitle || s.label,
+        userId: s.taskUserId,
+      };
+      localStorage.setItem(TASK_PROMPT_KEY, JSON.stringify(prompt));
+      setTaskPrompt(prompt);
+    }
 
     if (settingsRef.current.sound) playBeep();
     showNotification(
@@ -160,10 +268,10 @@ export function TimerProvider({ children }) {
     );
 
     recordFocus(s, settingsRef.current);
-    syncSessions();
+    syncAndNotify();
 
     update(finish(s, settingsRef.current));
-  }, [update]);
+  }, [update, syncAndNotify]);
 
   // The interval only redraws the screen. The real time comes from endTime.
   useEffect(() => {
@@ -195,13 +303,17 @@ export function TimerProvider({ children }) {
   const pause = useCallback(() => {
     const s = timerRef.current;
     if (s.status !== "running") return;
+    if (s.endTime <= Date.now()) {
+      complete();
+      return;
+    }
     update({
       ...s,
       status: "paused",
       remainingMs: Math.max(0, s.endTime - Date.now()),
       endTime: null,
     });
-  }, [update]);
+  }, [complete, update]);
 
   const toggle = useCallback(() => {
     if (timerRef.current.status === "running") pause();
@@ -210,28 +322,42 @@ export function TimerProvider({ children }) {
 
   const reset = useCallback(() => {
     const s = timerRef.current;
+    if (s.status === "running" && s.endTime <= Date.now()) {
+      complete();
+      return;
+    }
+    saveIfLongEnough(s);
     update({
       ...s,
       status: "idle",
       endTime: null,
+      totalMs: null,
       remainingMs: durationMs(s.mode, settingsRef.current),
       label: "",
+      taskId: null,
+      taskTitle: "",
+      taskUserId: null,
     });
-  }, [update]);
+  }, [complete, update, saveIfLongEnough]);
 
   const switchMode = useCallback(
     (mode) => {
       const s = timerRef.current;
       if (s.status === "running" || !MODES.includes(mode)) return;
+      saveIfLongEnough(s); // only matters when a paused focus session is abandoned
       update({
         ...s,
         mode,
         status: "idle",
         endTime: null,
+        totalMs: null,
         remainingMs: durationMs(mode, settingsRef.current),
+        taskId: null,
+        taskTitle: "",
+        taskUserId: null,
       });
     },
-    [update]
+    [update, saveIfLongEnough]
   );
 
   const setLabel = useCallback(
@@ -246,7 +372,6 @@ export function TimerProvider({ children }) {
       setSettings(next);
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
 
-      // an idle timer follows the new duration, a running or paused one doesn't
       const s = timerRef.current;
       if (s.status === "idle") {
         update({ ...s, remainingMs: durationMs(s.mode, next) });
@@ -263,7 +388,6 @@ export function TimerProvider({ children }) {
     totalSeconds % 60
   ).padStart(2, "0")}`;
 
-  // show the time in the browser tab title while running
   useEffect(() => {
     document.title =
       timer.status === "running" ? `${timeText} · ${MODE_LABELS[timer.mode]}` : "DayFlow";
@@ -276,12 +400,16 @@ export function TimerProvider({ children }) {
         remainingMs,
         timeText,
         settings,
+        syncTick,
+        taskPrompt,
         rounds: ROUNDS_BEFORE_LONG,
         start,
         pause,
         toggle,
         reset,
         switchMode,
+        startTaskFocus,
+        dismissTaskPrompt,
         setLabel,
         updateSettings,
       }}

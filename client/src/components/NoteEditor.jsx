@@ -4,32 +4,47 @@ import Icon from "./Icon";
 
 const SAVE_DELAY = 1000;
 
-export default function NoteEditor({ note, onSaved, onDelete, onBack, titleRef }) {
+export default function NoteEditor({ note, tasks, taskOptionsError, onSaved, onDelete, onBack, titleRef }) {
   const [form, setForm] = useState({
     title: note.title,
     content: note.content,
     subject: note.subject,
+    taskId: typeof note.taskId === "string" ? note.taskId : note.taskId?._id || "",
   });
   const [status, setStatus] = useState("saved"); // saved | pending | saving | error
 
   const formRef = useRef(form);
   const timerRef = useRef(null);
+  const savePromiseRef = useRef(null);
   const dirtyRef = useRef(false);
 
   const save = async () => {
     clearTimeout(timerRef.current);
-    if (!dirtyRef.current) return;
+    if (savePromiseRef.current) {
+      const saved = await savePromiseRef.current;
+      if (!saved) return false;
+      return save();
+    }
+    if (!dirtyRef.current) return true;
 
     dirtyRef.current = false;
     setStatus("saving");
-    try {
-      const { data } = await api.put(`/notes/${note._id}`, formRef.current);
-      onSaved(data.note);
-      if (!dirtyRef.current) setStatus("saved");
-    } catch {
-      dirtyRef.current = true;
-      setStatus("error");
-    }
+    const request = (async () => {
+      try {
+        const { data } = await api.put(`/notes/${note._id}`, formRef.current);
+        onSaved(data.note);
+        if (!dirtyRef.current) setStatus("saved");
+        return true;
+      } catch {
+        dirtyRef.current = true;
+        setStatus("error");
+        return false;
+      }
+    })();
+    savePromiseRef.current = request;
+    const saved = await request;
+    if (savePromiseRef.current === request) savePromiseRef.current = null;
+    return saved;
   };
 
   const saveRef = useRef(save);
@@ -44,6 +59,10 @@ export default function NoteEditor({ note, onSaved, onDelete, onBack, titleRef }
     setStatus("pending");
     clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => saveRef.current(), SAVE_DELAY);
+  };
+
+  const handleDelete = async () => {
+    if (await saveRef.current()) onDelete(note._id);
   };
 
   // leaving this note (or the page) saves pending changes first
@@ -79,6 +98,10 @@ export default function NoteEditor({ note, onSaved, onDelete, onBack, titleRef }
     saving: "Saving…",
     error: "Not saved. Will retry when you type",
   }[status];
+  const linkedTaskIsUnavailable =
+    note.taskId &&
+    typeof note.taskId === "object" &&
+    !tasks.some((task) => task._id === note.taskId._id);
 
   return (
     <div className="editor">
@@ -103,6 +126,25 @@ export default function NoteEditor({ note, onSaved, onDelete, onBack, titleRef }
         placeholder="Add a subject (study, work, ideas…)"
         aria-label="Subject"
       />
+      <label className="note-task-link">
+        <span>Related task</span>
+        <select
+          className="note-task-select"
+          name="taskId"
+          value={form.taskId}
+          onChange={handleChange}
+          aria-label="Related task"
+        >
+          <option value="">No related task</option>
+          {linkedTaskIsUnavailable && (
+            <option value={note.taskId._id}>{note.taskId.title}</option>
+          )}
+          {tasks.map((task) => (
+            <option key={task._id} value={task._id}>{task.title}</option>
+          ))}
+        </select>
+      </label>
+      {taskOptionsError && <span className="note-task-error">{taskOptionsError}</span>}
       <textarea
         className="bare note-body"
         name="content"
@@ -118,7 +160,7 @@ export default function NoteEditor({ note, onSaved, onDelete, onBack, titleRef }
           <button className="btn" onClick={togglePin}>
             <Icon name="pin" /> {note.isPinned ? "Unpin" : "Pin"}
           </button>
-          <button className="icon-btn danger" onClick={() => onDelete(note._id)} aria-label="Delete note" title="Delete note">
+          <button className="icon-btn danger" onClick={handleDelete} aria-label="Delete note" title="Delete note">
             <Icon name="trash" />
           </button>
         </span>

@@ -4,6 +4,7 @@ import {
   createNote,
   updateNote,
   deleteNote,
+  restoreNote,
 } from "../controllers/noteController.js";
 import auth from "../middleware/auth.js";
 
@@ -13,5 +14,6 @@ router.use(auth);
 
 router.route("/").get(getNotes).post(createNote);
 router.route("/:id").put(updateNote).delete(deleteNote);
+router.put("/:id/restore", restoreNote);
 
 export default router;

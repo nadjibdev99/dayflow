@@ -6,7 +6,7 @@ import Icon, { Logo } from "./Icon";
 import MiniTimer from "./MiniTimer";
 
 const ITEMS = [
-  { to: "/", label: "Home", icon: "home", end: true },
+  { to: "/", label: "Overview", icon: "home", end: true },
   { to: "/tasks", label: "Tasks", icon: "tasks" },
   { to: "/notes", label: "Notes", icon: "notes" },
   { to: "/pomodoro", label: "Timer", icon: "timer" },
@@ -31,9 +31,13 @@ export default function Navbar() {
       <aside className="sidebar">
         <Link to="/" className="brand">
           <Logo />
-          DayFlow
+          <span className="brand-copy">
+            <strong>DayFlow</strong>
+            <small>Personal workspace</small>
+          </span>
         </Link>
 
+        <p className="sidebar-label">Workspace</p>
         <nav aria-label="Main">
           {ITEMS.map((item) => (
             <NavLink key={item.to} to={item.to} end={item.end} className={linkClass}>
@@ -48,7 +52,10 @@ export default function Navbar() {
 
         <div className="user-row">
           <div className="avatar">{user?.name?.[0]?.toUpperCase() || "?"}</div>
-          <div className="user-name">{user?.name}</div>
+          <div className="user-copy">
+            <strong>{user?.name}</strong>
+            <small>Personal account</small>
+          </div>
           <button className="icon-btn" onClick={toggleTheme} aria-label={themeLabel} title={themeLabel}>
             <Icon name={dark ? "sun" : "moon"} />
           </button>
@@ -61,7 +68,10 @@ export default function Navbar() {
       <header className="mobile-top">
         <Link to="/" className="brand">
           <Logo />
-          DayFlow
+          <span className="brand-copy">
+            <strong>DayFlow</strong>
+            <small>Personal workspace</small>
+          </span>
         </Link>
         <MiniTimer />
         <button className="icon-btn" onClick={toggleTheme} aria-label={themeLabel}>

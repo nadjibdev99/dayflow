@@ -16,12 +16,15 @@ export default function MiniTimer() {
 
   return (
     <Link to="/pomodoro" className={cls} title="Open timer">
-      <span className="dot" />
-      {timeText}
-      <span className="timer-chip-label">
-        {MODE_LABELS[mode]}
-        {status === "paused" && " · paused"}
+      <span className="timer-chip-icon"><span className="dot" /></span>
+      <span className="timer-chip-copy">
+        <strong>{timeText}</strong>
+        <span className="timer-chip-label">
+          {MODE_LABELS[mode]}
+          {status === "paused" && " · paused"}
+        </span>
       </span>
+      <span className="timer-chip-arrow" aria-hidden="true">›</span>
     </Link>
   );
 }

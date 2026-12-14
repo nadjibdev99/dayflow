@@ -3,6 +3,7 @@ import Navbar from "../components/Navbar";
 import Icon from "../components/Icon";
 import useHotkeys from "../hooks/useHotkeys";
 import { useTimer, MODE_LABELS } from "../context/TimerContext";
+import TimerStats from "../components/TimerStats";
 
 const MODES = ["focus", "short", "long"];
 const RADIUS = 120;
@@ -10,7 +11,7 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
 export default function Pomodoro() {
   const {
-    mode, status, timeText, label, round, rounds, settings,
+    mode, status, timeText, label, settings,
     remainingMs, totalMs,
     toggle, reset, switchMode, setLabel, updateSettings,
   } = useTimer();
@@ -31,7 +32,6 @@ export default function Pomodoro() {
 
   const total = status !== "idle" && totalMs ? totalMs : settings[mode] * 60 * 1000;
   const progress = Math.min(1, Math.max(0, 1 - remainingMs / total));
-  const filledRounds = mode === "long" ? rounds : round % rounds;
 
   // blur after a click, so pressing Space doesn't also "click" the focused button
   const press = (fn) => (e) => {
@@ -93,69 +93,68 @@ export default function Pomodoro() {
           </>
         )}
 
-        <div className="page-header" style={{ justifyContent: "center", textAlign: "center" }}>
+        <div className="page-header timer-heading">
           <div>
             <h1>Timer</h1>
-            <p>Press <kbd>Space</kbd> to start or pause.</p>
+            <p>Make room for focused work, one session at a time.</p>
           </div>
         </div>
 
-        <div className="tabs">
-          {MODES.map((m) => (
-            <button
-              key={m}
-              className={`tab${mode === m ? " is-active" : ""}`}
-              disabled={running}
-              onClick={press(() => switchMode(m))}
-            >
-              {MODE_LABELS[m]}
-            </button>
-          ))}
-        </div>
+        <div className="timer-layout">
+          <section className="timer-panel" aria-label="Pomodoro timer">
+            <div className="tabs">
+              {MODES.map((m) => (
+                <button
+                  key={m}
+                  className={`tab${mode === m ? " is-active" : ""}`}
+                  disabled={running}
+                  onClick={press(() => switchMode(m))}
+                >
+                  {MODE_LABELS[m]}
+                </button>
+              ))}
+            </div>
 
-        <div className="ring-wrap">
-          <svg className="ring" viewBox="0 0 280 280" aria-hidden="true">
-            <circle className="ring-track" cx="140" cy="140" r={RADIUS} />
-            <circle
-              className="ring-bar"
-              cx="140"
-              cy="140"
-              r={RADIUS}
-              transform="rotate(-90 140 140)"
-              strokeDasharray={CIRCUMFERENCE}
-              strokeDashoffset={CIRCUMFERENCE * (1 - progress)}
+            <div className="ring-wrap">
+              <svg className="ring" viewBox="0 0 280 280" aria-hidden="true">
+                <circle className="ring-track" cx="140" cy="140" r={RADIUS} />
+                <circle
+                  className="ring-bar"
+                  cx="140"
+                  cy="140"
+                  r={RADIUS}
+                  strokeDasharray={CIRCUMFERENCE}
+                  strokeDashoffset={CIRCUMFERENCE * (1 - progress)}
+                />
+              </svg>
+              <div className="ring-center">
+                <div className="ring-time" role="timer" aria-live="off">{timeText}</div>
+                <div className="ring-mode">{MODE_LABELS[mode]}</div>
+              </div>
+            </div>
+
+            <input
+              className="timer-label"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              placeholder="What are you working on? (optional)"
+              aria-label="Label"
             />
-          </svg>
-          <div className="ring-center">
-            <div className="ring-time" role="timer" aria-live="off">{timeText}</div>
-            <div className="ring-mode">{MODE_LABELS[mode]}</div>
-          </div>
-        </div>
 
-        <input
-          className="timer-label"
-          value={label}
-          onChange={(e) => setLabel(e.target.value)}
-          placeholder="What are you working on? (optional)"
-          aria-label="Label"
-        />
+            <div className="timer-actions">
+              <button className="btn btn-primary btn-lg" onClick={press(toggle)}>
+                {!running && <Icon name="play" />}
+                {running ? "Pause" : status === "paused" ? "Resume" : "Start"}
+              </button>
+              <button className="btn btn-lg" style={{ minWidth: 0 }} onClick={press(reset)}>
+                Reset
+              </button>
+            </div>
 
-        <div className="timer-actions">
-          <button className="btn btn-primary btn-lg" onClick={press(toggle)}>
-            {!running && <Icon name="play" />}
-            {running ? "Pause" : status === "paused" ? "Resume" : "Start"}
-          </button>
-          <button className="btn btn-lg" style={{ minWidth: 0 }} onClick={press(reset)}>
-            Reset
-          </button>
-        </div>
+          </section>
 
-        <div className="rounds" aria-label={`${filledRounds} of ${rounds} focus rounds done`}>
-          {Array.from({ length: rounds }, (_, i) => (
-            <span key={i} className={`round-dot${i < filledRounds ? " on" : ""}`} />
-          ))}
+          <TimerStats />
         </div>
-        <small>Long break after {rounds} focus rounds</small>
       </main>
     </>
   );

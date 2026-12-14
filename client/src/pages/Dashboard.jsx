@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import api from "../api/axios";
 import Navbar from "../components/Navbar";
 import Icon from "../components/Icon";
 import LabelRow from "../components/LabelRow";
 import { useAuth } from "../context/AuthContext";
+import { MODE_LABELS, useTimer } from "../context/TimerContext";
 import { syncSessions } from "../utils/sessionQueue";
 import { todayString, weekStartString, weekEndString, formatMinutes } from "../utils/date";
 
@@ -19,7 +20,16 @@ const todayLabel = () =>
   new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
 
 export default function Dashboard() {
-  const { user } = useAuth();
+  const { user, updatePreferences } = useAuth();
+  const navigate = useNavigate();
+  const {
+    mode: timerMode,
+    status: timerStatus,
+    timeText,
+    label: timerLabel,
+    taskId: timerTaskId,
+    startTaskFocus,
+  } = useTimer();
 
   const [stats, setStats] = useState(null);
   const [statsError, setStatsError] = useState("");
@@ -28,6 +38,13 @@ export default function Dashboard() {
   const [notes, setNotes] = useState(null);
   const [notesError, setNotesError] = useState("");
   const [newTitle, setNewTitle] = useState("");
+  const [newTaskIsFocus, setNewTaskIsFocus] = useState(false);
+  const [goalHours, setGoalHours] = useState(
+    user.weeklyFocusGoal ? String(user.weeklyFocusGoal / 60) : ""
+  );
+  const [goalEditing, setGoalEditing] = useState(!user.weeklyFocusGoal);
+  const [goalSaving, setGoalSaving] = useState(false);
+  const [goalError, setGoalError] = useState("");
 
   const loadStats = useCallback(async () => {
     try {
@@ -78,17 +95,64 @@ export default function Dashboard() {
     }
   };
 
+  const focusTask = (task) => {
+    if (startTaskFocus(task)) navigate("/pomodoro");
+  };
+
   const addTask = async (e) => {
     e.preventDefault();
     const title = newTitle.trim();
     if (!title) return;
+    const isFocusTask = newTaskIsFocus;
     setNewTitle("");
+    setNewTaskIsFocus(false);
     try {
-      await api.post("/tasks", { title, priority: "medium", dueDate: todayString() });
+      await api.post("/tasks", {
+        title,
+        priority: "medium",
+        dueDate: todayString(),
+        isFocusTask,
+      });
       loadTasks();
     } catch {
       setTasksError("Could not add task");
       setNewTitle(title);
+      setNewTaskIsFocus(isFocusTask);
+    }
+  };
+
+  const saveWeeklyGoal = async (e) => {
+    e.preventDefault();
+    const hours = Number(goalHours);
+    const minutes = Math.round(hours * 60);
+    if (!Number.isFinite(hours) || minutes < 30 || minutes > 10080) {
+      setGoalError("Choose a goal between 0.5 and 168 hours.");
+      return;
+    }
+
+    setGoalSaving(true);
+    setGoalError("");
+    try {
+      await updatePreferences({ weeklyFocusGoal: minutes });
+      setGoalEditing(false);
+    } catch (err) {
+      setGoalError(err.response?.data?.message || "Could not save your weekly goal");
+    } finally {
+      setGoalSaving(false);
+    }
+  };
+
+  const removeWeeklyGoal = async () => {
+    setGoalSaving(true);
+    setGoalError("");
+    try {
+      await updatePreferences({ weeklyFocusGoal: null });
+      setGoalHours("");
+      setGoalEditing(true);
+    } catch (err) {
+      setGoalError(err.response?.data?.message || "Could not remove your weekly goal");
+    } finally {
+      setGoalSaving(false);
     }
   };
 
@@ -127,11 +191,21 @@ export default function Dashboard() {
   const percent = total ? Math.round((done / total) * 100) : 0;
 
   const streak = stats?.streak || 0;
+  const focusActionLabel =
+    timerStatus === "running"
+      ? `Continue · ${timeText}`
+      : timerStatus === "paused"
+        ? `Resume · ${timeText}`
+        : timerTaskId
+          ? "Start task focus"
+          : timerMode === "focus"
+            ? "Start focus"
+            : "Open timer";
 
   return (
     <>
       <Navbar />
-      <main className="page">
+      <main className="page dashboard-page">
         <div className="page-header">
           <div>
             <h1>
@@ -140,11 +214,32 @@ export default function Dashboard() {
             <p>{todayLabel()}</p>
           </div>
           <Link to="/pomodoro" className="btn btn-primary">
-            <Icon name="play" /> Start focus
+            <Icon name={timerStatus === "idle" ? "play" : "clock"} /> {focusActionLabel}
           </Link>
         </div>
 
         {statsError && <div className="error-box">{statsError}</div>}
+
+        {(timerStatus !== "idle" || timerTaskId) && (
+          <Link to="/pomodoro" className="dashboard-current-focus">
+            <span className="dashboard-focus-icon"><Icon name="clock" /></span>
+            <span className="dashboard-focus-details">
+              <strong>{timerMode === "focus" ? timerLabel || "Focus session" : MODE_LABELS[timerMode]}</strong>
+              <span>
+                {timerStatus === "running"
+                  ? `${MODE_LABELS[timerMode]} in progress`
+                  : timerStatus === "paused"
+                    ? `${MODE_LABELS[timerMode]} paused`
+                    : "Ready to start"}{" "}
+                · {timeText} remaining
+              </span>
+            </span>
+            <span className="dashboard-focus-action">
+              {timerStatus === "paused" ? "Resume" : timerStatus === "running" ? "Continue" : "Start"}
+              <Icon name="play" />
+            </span>
+          </Link>
+        )}
 
         <div className="stats">
           <div className="stat">
@@ -166,7 +261,9 @@ export default function Dashboard() {
               <span className="stat-icon"><Icon name="clock" /></span>
             </div>
             <div className="stat-value">{stats ? formatMinutes(stats.today) : "…"}</div>
-            <div className="stat-sub">{stats ? `${formatMinutes(stats.week)} this week` : ""}</div>
+            <div className="stat-sub">
+              {stats ? `${stats.todayCount} sessions today · ${formatMinutes(stats.week)} this week` : ""}
+            </div>
           </div>
 
           <div className="stat">
@@ -187,12 +284,26 @@ export default function Dashboard() {
             </div>
 
             <form onSubmit={addTask} className="quick-add">
-              <input
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                placeholder="Add a task and press Enter"
-                aria-label="Add a task"
-              />
+              <div className="quick-add-main">
+                <Icon name="plus" />
+                <input
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="Add a task"
+                  aria-label="Add a task"
+                />
+                <button className="btn btn-primary quick-add-submit" type="submit" disabled={!newTitle.trim()}>
+                  Add
+                </button>
+              </div>
+              <label className="task-focus-option">
+                <input
+                  type="checkbox"
+                  checked={newTaskIsFocus}
+                  onChange={(e) => setNewTaskIsFocus(e.target.checked)}
+                />
+                <span>Use the focus timer for this task</span>
+              </label>
             </form>
 
             {tasksError && <div className="error-box">{tasksError}</div>}
@@ -212,7 +323,7 @@ export default function Dashboard() {
 
             <ul className="task-list">
               {tasks?.map((task) => (
-                <li key={task._id} className={`task${task.isCompleted ? " is-done" : ""}`}>
+                <li key={task._id} className={`task dashboard-task-row${task.isCompleted ? " is-done" : ""}`}>
                   <input
                     type="checkbox"
                     checked={task.isCompleted}
@@ -220,7 +331,28 @@ export default function Dashboard() {
                     aria-label={`Mark "${task.title}" as done`}
                   />
                   <span className="task-title">{task.title}</span>
-                  <span className={`prio ${task.priority}`}>{task.priority}</span>
+                  <span className={`dashboard-priority ${task.priority}`} title={`${task.priority} priority`}>
+                    <span aria-hidden="true" />
+                    {task.priority}
+                  </span>
+                  <span className="dashboard-due-slot">
+                    {task.dueDate && task.dueDate < todayString() && (
+                      <span className="dashboard-due is-overdue">Overdue</span>
+                    )}
+                  </span>
+                  <span className="dashboard-task-action-slot">
+                    {task.isFocusTask && !task.isCompleted && (
+                      <button
+                        className="icon-btn task-focus dashboard-task-focus"
+                        type="button"
+                        onClick={() => focusTask(task)}
+                        aria-label={`Focus on "${task.title}"`}
+                        title="Focus on this task"
+                      >
+                        <Icon name="play" />
+                      </button>
+                    )}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -244,10 +376,80 @@ export default function Dashboard() {
               </div>
             </section>
 
+            <section className="card weekly-goal-card">
+              <div className="card-header">
+                <h2>Weekly focus goal</h2>
+                {!goalEditing && (
+                  <button className="goal-edit-btn" onClick={() => setGoalEditing(true)}>
+                    Edit
+                  </button>
+                )}
+              </div>
+              {goalEditing ? (
+                <form onSubmit={saveWeeklyGoal}>
+                  <div className="goal-field">
+                    <label htmlFor="weekly-focus-goal">Goal in hours per week</label>
+                    <span className="goal-input-row">
+                      <input
+                        id="weekly-focus-goal"
+                        type="number"
+                        min="0.5"
+                        max="168"
+                        step="0.5"
+                        value={goalHours}
+                        onChange={(e) => setGoalHours(e.target.value)}
+                        aria-label="Weekly focus goal in hours"
+                      />
+                      <button className="btn btn-primary" disabled={goalSaving}>
+                        {goalSaving ? "Saving…" : "Save goal"}
+                      </button>
+                    </span>
+                  </div>
+                  {user.weeklyFocusGoal && (
+                    <div className="goal-secondary-actions">
+                      <button type="button" className="goal-edit-btn" disabled={goalSaving} onClick={removeWeeklyGoal}>
+                        Remove goal
+                      </button>
+                      <button type="button" className="goal-edit-btn" disabled={goalSaving} onClick={() => setGoalEditing(false)}>
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                  {goalError && <p className="goal-error" role="alert">{goalError}</p>}
+                </form>
+              ) : (
+                <>
+                  <div className="goal-progress-copy">
+                    <strong>{stats ? formatMinutes(stats.week) : "…"}</strong>
+                    <span>of {formatMinutes(user.weeklyFocusGoal)}</span>
+                  </div>
+                  <div
+                    className="progress weekly-goal-progress"
+                    role="progressbar"
+                    aria-label="Weekly focus goal progress"
+                    aria-valuemin="0"
+                    aria-valuemax={user.weeklyFocusGoal}
+                    aria-valuenow={Math.min(stats?.week || 0, user.weeklyFocusGoal)}
+                  >
+                    <span
+                      style={{
+                        width: `${Math.min(100, Math.round(((stats?.week || 0) / user.weeklyFocusGoal) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                  <p className="muted weekly-goal-sub">
+                    {stats
+                      ? `${Math.round((stats.week / user.weeklyFocusGoal) * 100)}% of your weekly goal`
+                      : "Loading this week’s progress"}
+                  </p>
+                </>
+              )}
+            </section>
+
             {stats && stats.byLabel.length > 0 && (
               <section className="card">
                 <div className="card-header">
-                  <h2>This week</h2>
+                  <h2><Link to="/pomodoro">This week</Link></h2>
                   <small>{formatMinutes(stats.week)} total</small>
                 </div>
                 {stats.byLabel.map((l) => (

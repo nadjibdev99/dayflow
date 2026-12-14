@@ -18,24 +18,28 @@ export default function NoteList({ notes, selectedId, search, onSearch, subject,
         </select>
       </div>
 
-      {notes.length === 0 && <div className="empty">No notes yet.</div>}
+      {notes.length === 0 && (
+        <div className="note-list-empty">
+          <Icon name="notes" />
+          <span>{search || subject ? "No notes match these filters." : "Your notes will appear here."}</span>
+        </div>
+      )}
 
       <ul className="note-items">
         {notes.map((note) => (
-          <li
-            key={note._id}
-            className={`note-item${note._id === selectedId ? " is-active" : ""}`}
-            onClick={() => onSelect(note._id)}
-          >
-            <div className="note-item-title">
-              {note.isPinned && <Icon name="pin" />}
-              {note.title || "Untitled"}
-            </div>
-            {note.content && <div className="note-item-preview">{note.content.slice(0, 80)}</div>}
-            <div className="note-item-meta">
-              {note.subject && `${note.subject} · `}
-              {new Date(note.updatedAt).toLocaleDateString()}
-            </div>
+          <li key={note._id}>
+            <button
+              type="button"
+              className={`note-item${note._id === selectedId ? " is-active" : ""}`}
+              aria-current={note._id === selectedId ? "true" : undefined}
+              onClick={() => onSelect(note._id)}
+            >
+              <span className="note-item-title">
+                {note.isPinned && <Icon name="pin" />}
+                {note.title || "Untitled"}
+              </span>
+              <span className="note-item-subject">{note.subject || "No subject"}</span>
+            </button>
           </li>
         ))}
       </ul>

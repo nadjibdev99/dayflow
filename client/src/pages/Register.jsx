@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { Logo } from "../components/Icon";
+import Icon, { Logo } from "../components/Icon";
 
 export default function Register() {
   const [form, setForm] = useState({ name: "", email: "", password: "" });
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const { register } = useAuth();
   const navigate = useNavigate();
 
@@ -46,7 +47,19 @@ export default function Register() {
           </div>
           <div className="field">
             <label htmlFor="password">Password</label>
-            <input id="password" name="password" type="password" placeholder="At least 6 characters" value={form.password} onChange={handleChange} required minLength={6} />
+            <div className="password-input">
+              <input id="password" name="password" type={showPassword ? "text" : "password"} placeholder="At least 6 characters" value={form.password} onChange={handleChange} required minLength={6} autoComplete="new-password" />
+              <button
+                type="button"
+                className="password-toggle"
+                onClick={() => setShowPassword((visible) => !visible)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                title={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword}
+              >
+                <Icon name={showPassword ? "eyeOff" : "eye"} />
+              </button>
+            </div>
           </div>
 
           <button className="btn btn-primary btn-block" disabled={submitting}>

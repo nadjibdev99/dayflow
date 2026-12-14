@@ -11,6 +11,7 @@ const userSchema = new mongoose.Schema(
       trim: true,
     },
     password: { type: String, required: true, minlength: 6 },
+    weeklyFocusGoal: { type: Number, default: null, min: 30, max: 10080 },
   },
   { timestamps: true }
 );

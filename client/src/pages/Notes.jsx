@@ -7,10 +7,13 @@ import NoteList from "../components/NoteList";
 import NoteEditor from "../components/NoteEditor";
 import useDebounce from "../hooks/useDebounce";
 import useHotkeys from "../hooks/useHotkeys";
+import { useToast } from "../context/ToastContext";
 
 export default function Notes() {
   const [params] = useSearchParams();
   const [notes, setNotes] = useState([]);
+  const [tasks, setTasks] = useState([]);
+  const [taskOptionsError, setTaskOptionsError] = useState("");
   const [subjects, setSubjects] = useState([]);
   const [selectedId, setSelectedId] = useState(params.get("open"));
   const [search, setSearch] = useState("");
@@ -18,6 +21,7 @@ export default function Notes() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const titleRef = useRef(null);
+  const { show } = useToast();
 
   const debouncedSearch = useDebounce(search, 300);
 
@@ -37,6 +41,20 @@ export default function Notes() {
   useEffect(() => {
     fetchNotes();
   }, [fetchNotes]);
+
+  useEffect(() => {
+    let active = true;
+    api.get("/tasks", { params: { filter: "all" } })
+      .then(({ data }) => {
+        if (active) setTasks(data.tasks);
+      })
+      .catch(() => {
+        if (active) setTaskOptionsError("Could not load tasks for note linking");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const newNote = useCallback(async () => {
     try {
@@ -60,11 +78,23 @@ export default function Notes() {
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm("Delete this note? This can't be undone.")) return;
+    const deletedNote = notes.find((note) => note._id === id);
     try {
       await api.delete(`/notes/${id}`);
       setSelectedId(null);
+      setNotes((prev) => prev.filter((note) => note._id !== id));
       fetchNotes();
+      show(`"${deletedNote?.title || "Untitled"}" deleted`, {
+        label: "Undo",
+        onClick: async () => {
+          try {
+            await api.put(`/notes/${id}/restore`);
+            fetchNotes();
+          } catch (err) {
+            setError(err.response?.data?.message || "Could not restore note");
+          }
+        },
+      });
     } catch (err) {
       setError(err.response?.data?.message || "Could not delete note");
     }
@@ -75,7 +105,7 @@ export default function Notes() {
   return (
     <>
       <Navbar />
-      <main className="page">
+      <main className="page notes-page">
         <div className="page-header">
           <div>
             <h1>Notes</h1>
@@ -110,6 +140,8 @@ export default function Notes() {
                 <NoteEditor
                   key={selected._id}
                   note={selected}
+                  tasks={tasks}
+                  taskOptionsError={taskOptionsError}
                   onSaved={handleSaved}
                   onDelete={handleDelete}
                   onBack={() => setSelectedId(null)}

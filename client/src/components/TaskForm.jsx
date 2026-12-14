@@ -5,14 +5,16 @@ export default function TaskForm({ onAdd, inputRef }) {
   const [title, setTitle] = useState("");
   const [priority, setPriority] = useState("medium");
   const [dueDate, setDueDate] = useState(todayString());
+  const [isFocusTask, setIsFocusTask] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!title.trim()) return;
-    await onAdd({ title, priority, dueDate: dueDate || null });
+    await onAdd({ title, priority, dueDate: dueDate || null, isFocusTask });
     setTitle("");
     setPriority("medium");
     setDueDate(todayString());
+    setIsFocusTask(false);
   };
 
   return (
@@ -25,14 +27,33 @@ export default function TaskForm({ onAdd, inputRef }) {
         aria-label="Task title"
       />
       <div className="row">
-        <select value={priority} onChange={(e) => setPriority(e.target.value)} aria-label="Priority">
-          <option value="low">Low priority</option>
-          <option value="medium">Medium priority</option>
-          <option value="high">High priority</option>
-        </select>
+        <div className="priority-field">
+          <span className="priority-label">Priority</span>
+          <div className="priority-picker" role="group" aria-label="Task priority">
+            {["low", "medium", "high"].map((level) => (
+              <button
+                key={level}
+                type="button"
+                className={`priority-choice ${level}${priority === level ? " is-selected" : ""}`}
+                aria-pressed={priority === level}
+                onClick={() => setPriority(level)}
+              >
+                {level}
+              </button>
+            ))}
+          </div>
+        </div>
         <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} aria-label="Due date" />
         <button className="btn btn-primary" style={{ marginLeft: "auto" }}>Add task</button>
       </div>
+      <label className="task-focus-option">
+        <input
+          type="checkbox"
+          checked={isFocusTask}
+          onChange={(e) => setIsFocusTask(e.target.checked)}
+        />
+        <span>Use the focus timer for this task</span>
+      </label>
     </form>
   );
 }

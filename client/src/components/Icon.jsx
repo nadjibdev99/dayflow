@@ -20,6 +20,20 @@ const PATHS = {
       <path d="M14 3v5h5M9 13h6M9 17h6" />
     </>
   ),
+  eye: (
+    <>
+      <path d="M2.5 12s3.2-6 9.5-6 9.5 6 9.5 6-3.2 6-9.5 6-9.5-6-9.5-6z" />
+      <circle cx="12" cy="12" r="2.5" />
+    </>
+  ),
+  eyeOff: (
+    <>
+      <path d="m3 3 18 18" />
+      <path d="M10.6 5.2A10.7 10.7 0 0 1 12 5c5.5 0 9 7 9 7a15.5 15.5 0 0 1-3.1 4.1" />
+      <path d="M6.6 6.6C3.8 8.5 2 12 2 12s3.5 7 10 7a10 10 0 0 0 4.1-.9" />
+      <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+    </>
+  ),
   timer: (
     <>
       <circle cx="12" cy="13" r="8" />
@@ -61,14 +75,13 @@ export default function Icon({ name }) {
   );
 }
 
-// The DayFlow mark: a small timer with a check inside
 export function Logo() {
   return (
     <span className="brand-logo">
       <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="13.5" r="7.5" />
-        <path d="M12 6V3.5M9.5 3.5h5" />
-        <path d="m9 13.5 2.2 2.2L15.5 11" />
+        <rect x="4.5" y="4.5" width="15" height="15" rx="4.5" />
+        <path d="M8 9h8M8 12h5M8 15h3" />
+        <path className="brand-flow-check" d="m14.5 14.5 1.6 1.6 3-3.3" />
       </svg>
     </span>
   );

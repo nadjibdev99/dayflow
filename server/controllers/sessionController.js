@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import Session from "../models/Session.js";
+import Task from "../models/Task.js";
 
 const isValidDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || "");
 
@@ -24,7 +25,7 @@ const calcStreak = (dates, today) => {
 // POST /api/sessions
 export const createSession = async (req, res) => {
   try {
-    const { clientId, label = "", duration, date, completedAt } = req.body;
+    const { clientId, label = "", duration, date, completedAt, taskId } = req.body;
 
     if (!clientId || typeof clientId !== "string") {
       return res.status(400).json({ message: "clientId is required" });
@@ -33,8 +34,21 @@ export const createSession = async (req, res) => {
       return res.status(400).json({ message: "Valid date is required" });
     }
 
+    let linkedTaskId = null;
+    if (taskId !== undefined && taskId !== null) {
+      if (typeof taskId !== "string" || !mongoose.Types.ObjectId.isValid(taskId)) {
+        return res.status(400).json({ code: "TASK_LINK_INVALID", message: "Invalid task link" });
+      }
+      const task = await Task.findOne({ _id: taskId, user: req.user }).select("_id").lean();
+      if (!task) {
+        return res.status(400).json({ code: "TASK_LINK_INVALID", message: "Task link not found" });
+      }
+      linkedTaskId = task._id;
+    }
+
     const session = await Session.create({
       user: req.user,
+      taskId: linkedTaskId,
       clientId,
       label,
       duration,
@@ -44,10 +58,70 @@ export const createSession = async (req, res) => {
 
     res.status(201).json({ session });
   } catch (err) {
-    // duplicate (user, clientId): the retry of a session already saved
     if (err.code === 11000) return res.json({ duplicate: true });
     if (err.name === "ValidationError") {
       return res.status(400).json({ message: "Invalid data" });
+    }
+    console.error(err);
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+// PUT /api/sessions/:id/label
+export const updateSessionLabel = async (req, res) => {
+  try {
+    const { label } = req.body;
+    if (typeof label !== "string" || label.trim().length > 100) {
+      return res.status(400).json({ message: "Invalid label" });
+    }
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: "Invalid session id" });
+    }
+
+    const session = await Session.findOneAndUpdate(
+      { _id: req.params.id, user: req.user },
+      { $set: { label: label.trim() } },
+      { new: true, runValidators: true }
+    )
+      .select("_id label duration date completedAt")
+      .lean();
+
+    if (!session) return res.status(404).json({ message: "Session not found" });
+    res.json({ session });
+  } catch (err) {
+    if (err.name === "ValidationError") {
+      return res.status(400).json({ message: "Invalid label" });
+    }
+    console.error(err);
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+// PUT /api/sessions/group-label
+export const updateSessionGroupLabel = async (req, res) => {
+  try {
+    const { date, from, to } = req.body;
+    if (
+      !isValidDate(date) ||
+      typeof from !== "string" ||
+      typeof to !== "string" ||
+      from.trim().length > 100 ||
+      to.trim().length > 100
+    ) {
+      return res.status(400).json({ message: "Invalid session label" });
+    }
+
+    const oldLabel = from.trim().toLowerCase();
+    const newLabel = to.trim().toLowerCase();
+    const result = await Session.updateMany(
+      { user: req.user, date, label: oldLabel },
+      { $set: { label: newLabel } }
+    );
+
+    res.json({ updated: result.modifiedCount, label: newLabel });
+  } catch (err) {
+    if (err.name === "ValidationError") {
+      return res.status(400).json({ message: "Invalid session label" });
     }
     console.error(err);
     res.status(500).json({ message: "Server error" });
@@ -62,27 +136,39 @@ export const getStats = async (req, res) => {
       return res.status(400).json({ message: "today, weekStart and weekEnd are required" });
     }
 
-    // aggregate() does not cast strings to ObjectId like find() does
     const user = new mongoose.Types.ObjectId(req.user);
 
-    const [todayAgg, byLabel, dates] = await Promise.all([
+    const [todayAgg, byLabel, dates, sessions, byTask] = await Promise.all([
       Session.aggregate([
         { $match: { user, date: today } },
-        { $group: { _id: null, minutes: { $sum: "$duration" } } },
+        { $group: { _id: null, minutes: { $sum: "$duration" }, count: { $sum: 1 } } },
       ]),
       Session.aggregate([
         { $match: { user, date: { $gte: weekStart, $lte: weekEnd } } },
-        { $group: { _id: "$label", minutes: { $sum: "$duration" } } },
+        { $group: { _id: "$label", minutes: { $sum: "$duration" }, count: { $sum: 1 } } },
         { $sort: { minutes: -1 } },
       ]),
       Session.distinct("date", { user, date: { $lte: today } }),
+      Session.find({ user, date: { $gte: weekStart, $lte: weekEnd } })
+        .sort({ completedAt: -1, _id: -1 })
+        .limit(50)
+        .select("taskId label duration date completedAt")
+        .lean(),
+      Session.aggregate([
+        { $match: { user, taskId: { $ne: null } } },
+        { $group: { _id: "$taskId", minutes: { $sum: "$duration" } } },
+      ]),
     ]);
 
     res.json({
       today: todayAgg[0]?.minutes || 0,
+      todayCount: todayAgg[0]?.count || 0,
       week: byLabel.reduce((sum, l) => sum + l.minutes, 0),
+      weekCount: byLabel.reduce((sum, l) => sum + l.count, 0),
       byLabel: byLabel.map((l) => ({ label: l._id, minutes: l.minutes })),
       streak: calcStreak(dates, today),
+      sessions,
+      byTask: byTask.map((item) => ({ taskId: item._id, minutes: item.minutes })),
     });
   } catch (err) {
     console.error(err);
@@ -91,8 +177,6 @@ export const getStats = async (req, res) => {
 };
 
 // PUT /api/sessions/relabel
-// body: { from, to, weekStart, weekEnd }
-// Changes the label of every session in that week that has the label `from`.
 export const relabelSessions = async (req, res) => {
   try {
     const { from = "", to = "", weekStart, weekEnd } = req.body;
